@@ -1,0 +1,12 @@
+{
+  "name": "ironwood-viewer",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node e2e/run.mjs"
+  },
+  "devDependencies": { "playwright": "1.65.0" }
+}

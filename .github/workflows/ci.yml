@@ -1,0 +1,95 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, cxx: g++ }
+          - { os: ubuntu-latest, cxx: clang++ }
+          # Apple Silicon: a weaker memory model than x86, so the real-thread tests matter here.
+          - { os: macos-15, cxx: clang++ }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build/cmake -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} && cmake --build build/cmake -j 4
+      - run: ctest --test-dir build/cmake --output-on-failure
+      - name: every file compiles on its own
+        run: sh tools/compile_each.sh ${{ matrix.cxx }}
+      - name: build.sh from another directory
+        run: cd /tmp && sh "$GITHUB_WORKSPACE/build.sh" release ${{ matrix.cxx }}
+  stress-arm64:
+    # The explorer only sees sequentially consistent executions, so a wrong memory order can
+    # only show on hardware. Apple Silicon is weakly ordered: repeat the real-thread tests.
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh build.sh release clang++
+      - name: real-thread tests, 40 rounds
+        run: |
+          for i in $(seq 1 40); do
+            build/release/ironwood-tests stress_ > /dev/null || { build/release/ironwood-tests stress_; exit 1; }
+            build/release/ironwood-tests so_map_get_races > /dev/null || exit 1
+            build/release/ironwood-tests ring_ticket > /dev/null || exit 1
+          done
+      - run: sh build.sh tsan clang++ && build/tsan/ironwood-tests
+  seq-cst:
+    # Every memory order forced to seq_cst: same tests, and the benchmark for comparison.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh build.sh release clang++ && sh build.sh seqcst clang++
+      - run: build/seqcst/ironwood-tests
+      - run: sh tools/planted.sh build/seqcst/ironwood-explore
+      - name: throughput, relaxed orders vs seq_cst
+        run: |
+          build/release/ironwood-bench 4 200 | tee relaxed.csv
+          build/seqcst/ironwood-bench 4 200 | tee seqcst.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-ubuntu
+          path: "*.csv"
+  tsan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh build.sh tsan clang++
+      - run: build/tsan/ironwood-tests
+  asan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh build.sh asan clang++
+      - run: build/asan/ironwood-tests
+  planted-bugs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh build.sh release g++
+      - run: sh tools/planted.sh
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: sh build.sh release g++
+      - working-directory: web
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium
+          npm test

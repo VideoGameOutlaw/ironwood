@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(ironwood LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+add_compile_options(-Wall -Wextra -Wshadow -ffp-contract=off)
+find_package(Threads REQUIRED)
+
+set(IRONWOOD_SANITIZE "" CACHE STRING "Sanitizer: address or thread (empty for none)")
+option(IRONWOOD_FORCE_SEQ_CST "Turn every memory order into seq_cst" OFF)
+if(IRONWOOD_SANITIZE STREQUAL "address")
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+elseif(IRONWOOD_SANITIZE STREQUAL "thread")
+  add_compile_options(-fsanitize=thread)
+  add_link_options(-fsanitize=thread)
+endif()
+if(IRONWOOD_FORCE_SEQ_CST)
+  add_compile_definitions(IRONWOOD_FORCE_SEQ_CST)
+endif()
+
+# The library: header-only structures plus a few compiled pieces (thread slots, the scheduler,
+# the checker and the explorer's scenarios).
+file(GLOB IW_SRC CONFIGURE_DEPENDS src/*.cpp)
+add_library(ironwood STATIC ${IW_SRC})
+target_include_directories(ironwood PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_link_libraries(ironwood PUBLIC Threads::Threads)
+
+# The explorer carries the planted bugs as runtime flags, so it gets its own copy.
+add_library(ironwood_plants STATIC ${IW_SRC})
+target_include_directories(ironwood_plants PUBLIC ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(ironwood_plants PUBLIC IRONWOOD_PLANTS)
+target_link_libraries(ironwood_plants PUBLIC Threads::Threads)
+
+file(GLOB IW_TESTS CONFIGURE_DEPENDS tests/*.cpp)
+add_executable(ironwood-tests ${IW_TESTS})
+target_link_libraries(ironwood-tests PRIVATE ironwood)
+add_executable(ironwood-explore tools/explore.cpp)
+target_link_libraries(ironwood-explore PRIVATE ironwood_plants)
+add_executable(ironwood-bench bench/bench.cpp)
+target_link_libraries(ironwood-bench PRIVATE ironwood)
+
+enable_testing()
+add_test(NAME tests COMMAND ironwood-tests)
+add_test(NAME planted COMMAND sh ${CMAKE_SOURCE_DIR}/tools/planted.sh $<TARGET_FILE:ironwood-explore>)
