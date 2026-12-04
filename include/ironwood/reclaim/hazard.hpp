@@ -48,7 +48,7 @@ class hp_domain {
   hp_domain& operator=(const hp_domain&) = delete;
   ~hp_domain() {
     for (auto& r : records_)
-      for (auto& item : r.retired) item.free(heap_, item.node);
+      for (auto& it : r.retired) it.free(heap_, it.node);
   }
 
   class guard {

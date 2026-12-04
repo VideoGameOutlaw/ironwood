@@ -44,7 +44,7 @@ class ebr_domain {
   ~ebr_domain() {
     // Quiescent: no thread may be inside a guard. Free everything still in limbo.
     for (auto& r : records_)
-      for (auto& item : r.limbo) item.free(heap_, item.node);
+      for (auto& it : r.limbo) it.free(heap_, it.node);
   }
 
   class guard {
